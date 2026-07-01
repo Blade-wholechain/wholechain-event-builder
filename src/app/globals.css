@@ -1,0 +1,193 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --border: #e2e8f0;
+  --muted: #64748b;
+  --accent: #2563eb;
+}
+
+.dark {
+  --background: #020617;
+  --foreground: #f1f5f9;
+  --card: #1e293b;
+  --border: #334155;
+  --muted: #94a3b8;
+  --accent: #3b82f6;
+}
+
+body {
+  color: var(--foreground);
+  background: var(--background);
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3 {
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.markdown-body h1 {
+  font-size: 1.25rem;
+}
+
+.markdown-body h2 {
+  font-size: 1.125rem;
+}
+
+.markdown-body h3 {
+  font-size: 1rem;
+}
+
+.markdown-body p {
+  margin-bottom: 0.75rem;
+  line-height: 1.6;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin-bottom: 0.75rem;
+  padding-left: 1.25rem;
+}
+
+.markdown-body li {
+  margin-bottom: 0.25rem;
+}
+
+.markdown-body pre {
+  background: #1e293b;
+  color: #e2e8f0;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+  font-size: 0.8125rem;
+}
+
+.markdown-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.markdown-body :not(pre) > code {
+  background: #f1f5f9;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.25rem;
+  font-size: 0.875em;
+}
+
+.dark .markdown-body :not(pre) > code {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.markdown-body blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 1rem;
+  color: var(--muted);
+  margin: 0.75rem 0;
+}
+
+.markdown-body hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1rem 0;
+}
+
+.markdown-body strong {
+  font-weight: 600;
+}
+
+.markdown-body .table-wrapper {
+  overflow-x: auto;
+  margin: 0.75rem 0;
+  max-width: 100%;
+  border: 1px solid #94a3b8;
+  border-radius: 0.375rem;
+  background: #ffffff;
+}
+
+.dark .markdown-body .table-wrapper {
+  background: #0f172a;
+  border-color: #475569;
+}
+
+.markdown-body .md-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font-size: 0.8125rem;
+  min-width: 520px;
+}
+
+.markdown-body .md-table__cell {
+  border: 1px solid #94a3b8;
+  padding: 0.5rem 0.625rem;
+  text-align: left;
+  vertical-align: top;
+  line-height: 1.4;
+}
+
+.dark .markdown-body .md-table__cell {
+  border-color: #475569;
+  color: #e2e8f0;
+}
+
+.markdown-body .md-table__cell--head {
+  background: #e2e8f0;
+  font-weight: 600;
+  color: #0f172a;
+  white-space: nowrap;
+}
+
+.dark .markdown-body .md-table__cell--head {
+  background: #334155;
+  color: #f8fafc;
+}
+
+.markdown-body .md-table tbody tr:nth-child(even) .md-table__cell {
+  background: #f8fafc;
+}
+
+.dark .markdown-body .md-table tbody tr:nth-child(even) .md-table__cell {
+  background: #1e293b;
+}
+
+.markdown-body .md-table tbody tr:hover .md-table__cell {
+  background: #eff6ff;
+}
+
+.dark .markdown-body .md-table tbody tr:hover .md-table__cell {
+  background: #172554;
+}
+
+.api-debug-json {
+  color: #f8fafc !important;
+  background: #0f172a;
+}
+
+.dark .api-debug-json {
+  background: #020617;
+}
