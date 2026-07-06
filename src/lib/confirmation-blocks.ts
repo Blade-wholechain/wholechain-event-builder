@@ -268,6 +268,7 @@ Before ANY create_product, create_location, or submit_events call, present propo
 
 **Rules:**
 - Set \`kind\` to \`"product"\`, \`"location"\`, or \`"event"\` on every proposal.
+- For locations, use field key \`addressLine1\` for street (never \`line1\`). Map to API \`AddressLine1\` when calling create_location.
 - Include **every** field you will send to the API.
 - Use \`order\` (or \`stageOrder\` for workflow events) so the user confirms **in sequence** — products/locations before events when creating new master data.
 - Do **not** duplicate as markdown tables.

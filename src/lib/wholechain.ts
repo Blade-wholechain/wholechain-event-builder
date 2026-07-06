@@ -1,3 +1,4 @@
+import { normalizeLocationsCreatePayload } from "./location-payload";
 import type {
   IntegrationSubmitResult,
   LocationSummary,
@@ -353,7 +354,9 @@ export async function createLocations(
   if (!locations.length) {
     throw new Error("At least one location is required.");
   }
-  return integrationPost(config, "Locations", { Locations: locations });
+  return integrationPost(config, "Locations", {
+    Locations: normalizeLocationsCreatePayload(locations),
+  });
 }
 
 export async function submitEvents(

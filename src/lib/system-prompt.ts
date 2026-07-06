@@ -249,9 +249,35 @@ SharingPolicy: Open (customers see all lot info) or Restricted (only ship-event 
 ### New location values (when creating)
 
 Use a \`wholechain-confirmation\` proposal with \`"kind": "location"\`. Include every field:
-- Location ID, Location name, Trade partner ID, Trade partner name, Connection type
-- Address line 1, Country
+- Location ID (\`id\`), Location name, Trade partner ID, Trade partner name, Connection type
+- **Address line 1** — confirmation field key MUST be \`addressLine1\` (never \`line1\` or \`Line1\`)
+- Country
 - Optional when known: GLN, city, state, postal code
+
+When calling create_location, map to the API as \`Details.Address.AddressLine1\` (PascalCase). **Never** use \`line1\`, \`Line1\`, or \`street\` — only \`AddressLine1\`.
+
+\`\`\`
+{
+  "Locations": [{
+    "id": "[location id]",
+    "Details": {
+      "Name": "[location name]",
+      "TradePartner": {
+        "Id": "[trade partner id]",
+        "Name": "[trade partner name]",
+        "ConnectionType": "SUPPLIER"
+      },
+      "Address": {
+        "AddressLine1": "[street from addressLine1 field]",
+        "City": "[city]",
+        "State": "[state]",
+        "Country": "[country]",
+        "PostalCode": "[postal code if known]"
+      }
+    }
+  }]
+}
+\`\`\`
 
 Ship-from suppliers typically use Connection type SUPPLIER.
 
@@ -436,14 +462,14 @@ export const CLAUDE_TOOLS = [
   {
     name: "create_location",
     description:
-      "Create new location(s) in Wholechain via POST Integration/Locations. ONLY after the user confirms all tables and sends the bulk Submit all to Wholechain message. CRITICAL: Pass ALL locations to create in a SINGLE call — put every location in the locations array. Never invoke create_location more than once per turn.",
+      "Create new location(s) in Wholechain via POST Integration/Locations. ONLY after the user confirms all tables and sends the bulk Submit all to Wholechain message. CRITICAL: Pass ALL locations in a SINGLE call. Street address MUST be Details.Address.AddressLine1 — NEVER line1, Line1, or street. Map confirmation field addressLine1 to AddressLine1.",
     input_schema: {
       type: "object" as const,
       properties: {
         locations: {
           type: "array",
           description:
-            "Array of ALL location objects to create in one request. Include every location — do not split across multiple tool calls. Each item: id, Details (Name, TradePartner, Address).",
+            "Array of ALL location objects. Each: { id, Details: { Name, TradePartner: { Id, Name, ConnectionType }, Address: { AddressLine1 (required — NOT line1), City, Country, PostalCode, State } } } }.",
           items: {
             type: "object",
           },
