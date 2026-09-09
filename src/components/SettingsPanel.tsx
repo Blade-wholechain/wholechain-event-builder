@@ -218,6 +218,36 @@ export function SettingsPanel({ config, onSave, onClose }: SettingsPanelProps) {
               </label>
             </div>
           </section>
+          <section>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-3">
+              Global Fishing Watch
+            </h3>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                API access token
+              </span>
+              <input
+                type="password"
+                value={draft.gfwApiToken}
+                onChange={(e) => update("gfwApiToken", e.target.value)}
+                placeholder="Paste your GFW API access token"
+                autoComplete="off"
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white dark:bg-slate-950 dark:border-slate-700 dark:text-slate-100"
+              />
+              <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Used by the Vessels tab to look up inferred home ports by IMO. Create a token at{" "}
+                <a
+                  href="https://globalfishingwatch.org/our-apis"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-wholechain-600 dark:text-wholechain-400 underline"
+                >
+                  globalfishingwatch.org/our-apis
+                </a>
+                . Stored in this browser only.
+              </span>
+            </label>
+          </section>
         </div>
 
         <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">

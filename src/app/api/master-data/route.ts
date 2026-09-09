@@ -41,24 +41,26 @@ export async function POST(request: NextRequest) {
     const search = body.search?.trim();
 
     if (body.type === "products") {
-      const { products, count } = await getProducts(config);
+      const { products, count, meta } = await getProducts(config);
       const items = search
         ? filterMasterDataBySearch(products, search, buildProductSearchText)
         : products;
       return NextResponse.json({
         totalInAccount: count,
         returned: items.length,
+        apiFetch: meta,
         items: summarizeProductsForClaude(items),
       });
     }
 
-    const { locations, count } = await getLocations(config);
+    const { locations, count, meta } = await getLocations(config);
     const items = search
       ? filterMasterDataBySearch(locations, search, buildLocationSearchText)
       : locations;
     return NextResponse.json({
       totalInAccount: count,
       returned: items.length,
+      apiFetch: meta,
       items: summarizeLocationsForClaude(items),
     });
   } catch (error) {

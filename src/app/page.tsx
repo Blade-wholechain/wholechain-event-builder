@@ -12,11 +12,13 @@ import { getClaudeModelOption } from "@/lib/claude-models";
 import { SettingsPanel } from "@/components/SettingsPanel";
 import { ChatInterface } from "@/components/ChatInterface";
 import { WorkflowsPage } from "@/components/workflows/WorkflowsPage";
+import { DocumentFlowsPage } from "@/components/document-flows/DocumentFlowsPage";
+import { VesselHomePortLookup } from "@/components/VesselHomePortLookup";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { MessageSquare, Package, Settings, GitBranch } from "lucide-react";
+import { MessageSquare, Package, Settings, GitBranch, FileStack, Anchor } from "lucide-react";
 import { cn } from "@/lib/cn";
 
-type AppTab = "chat" | "workflows";
+type AppTab = "chat" | "workflows" | "documents" | "vessels";
 
 export default function HomePage() {
   const [config, setConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
@@ -111,6 +113,32 @@ export default function HomePage() {
                 <GitBranch className="w-3.5 h-3.5" />
                 Workflows
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("documents")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors",
+                  activeTab === "documents"
+                    ? "bg-wholechain-500 text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                )}
+              >
+                <FileStack className="w-3.5 h-3.5" />
+                Create using documents
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("vessels")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors",
+                  activeTab === "vessels"
+                    ? "bg-wholechain-500 text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                )}
+              >
+                <Anchor className="w-3.5 h-3.5" />
+                Vessels
+              </button>
             </nav>
             <ThemeToggle darkMode={config.darkMode} onToggle={toggleDarkMode} />
             <button
@@ -154,6 +182,32 @@ export default function HomePage() {
             <GitBranch className="w-3.5 h-3.5" />
             Workflows
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("documents")}
+            className={cn(
+              "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border",
+              activeTab === "documents"
+                ? "bg-wholechain-500 text-white border-wholechain-500"
+                : "border-slate-200 dark:border-slate-700"
+            )}
+          >
+            <FileStack className="w-3.5 h-3.5" />
+            Documents
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("vessels")}
+            className={cn(
+              "flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium rounded-lg border",
+              activeTab === "vessels"
+                ? "bg-wholechain-500 text-white border-wholechain-500"
+                : "border-slate-200 dark:border-slate-700"
+            )}
+          >
+            <Anchor className="w-3.5 h-3.5" />
+            Vessels
+          </button>
         </div>
       </header>
 
@@ -182,8 +236,12 @@ export default function HomePage() {
         )}
         {activeTab === "chat" ? (
           <ChatInterface config={config} modelLabel={modelLabel} />
-        ) : (
+        ) : activeTab === "workflows" ? (
           <WorkflowsPage config={config} modelLabel={modelLabel} />
+        ) : activeTab === "documents" ? (
+          <DocumentFlowsPage config={config} />
+        ) : (
+          <VesselHomePortLookup config={config} />
         )}
       </main>
     </div>

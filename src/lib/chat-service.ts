@@ -3,12 +3,14 @@ import type { MessageParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resou
 import { CLAUDE_TOOLS, buildSystemPrompt } from "./system-prompt";
 import { resolveClaudeModel } from "./claude-models";
 import { sanitizeForDebugDisplay, sumTokenUsage } from "./api-debug";
+import { compactJson, prepareMasterDataForClaudeMatching, optimizeMessagesForApi, truncateEventDetailsData } from "./token-optimize";
+import { captureIntegrationCallFromTool } from "./integration-debug";
 import {
-  compactJson,
-  prepareMasterDataForClaudeMatching,
-  optimizeMessagesForApi,
-  truncateEventDetailsData,
-} from "./token-optimize";
+  FORCE_WRITE_RETRY_MESSAGE,
+  gateFalseWriteSuccessContent,
+  hasSuccessfulWrite,
+  needsWriteVerification,
+} from "./submit-truth-gate";
 import type {
   AnthropicRequestSnapshot,
   ApiRequestRound,
@@ -16,6 +18,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   ContextMode,
+  IntegrationCallDebug,
   TokenUsage,
   WholechainConfig,
   WorkflowContext,
@@ -25,10 +28,12 @@ import {
   createLocations,
   createProducts,
   getEventDetails,
+  getInventory,
   getLocations,
   getProducts,
   deleteEvent,
   submitEvents,
+  summarizeInventoryForClaude,
   summarizeLocationsForClaude,
   summarizeProductsForClaude,
 } from "./wholechain";
@@ -154,11 +159,12 @@ async function executeTool(
   toolName: string,
   toolInput: Record<string, unknown>,
   config: WholechainConfig,
-  tokenSaverMode: boolean
-): Promise<string> {
+  tokenSaverMode: boolean,
+  callId: string
+): Promise<{ content: string; integrationCall?: IntegrationCallDebug }> {
   try {
     if (toolName === "get_products") {
-      const { products, count } = await getProducts(config);
+      const { products, count, meta } = await getProducts(config);
       const maxItems = tokenSaverMode ? 500 : 2000;
       const prepared = prepareMasterDataForClaudeMatching(
         products,
@@ -167,19 +173,29 @@ async function executeTool(
           [p.id, p.name, p.gtin, p.externalIdentifier, p.description].filter(Boolean).join(" "),
         maxItems
       );
-      return compactJson({
-        success: true,
-        totalInAccount: count,
-        returned: prepared.items.length,
-        truncated: prepared.truncated,
-        matchingNote:
-          "Full catalog returned for semantic matching. Compare document names/IDs against all records using fuzzy reasoning — exact text match is not required.",
-        products: summarizeProductsForClaude(prepared.items),
-      });
+      return {
+        content: compactJson({
+          success: true,
+          totalInAccount: count,
+          returned: prepared.items.length,
+          truncated: prepared.truncated,
+          apiFetch: {
+            rawFromApi: meta.rawFromApi,
+            normalized: count,
+            droppedDuringNormalize: meta.droppedDuringNormalize,
+            pagesFetched: meta.pagesFetched,
+            reportedTotal: meta.reportedTotal,
+            endpoint: `GET /Integration/Products`,
+          },
+          matchingNote:
+            "Full catalog returned for semantic matching. Compare document names/IDs against all records using fuzzy reasoning — exact text match is not required.",
+          products: summarizeProductsForClaude(prepared.items),
+        }),
+      };
     }
 
     if (toolName === "get_locations") {
-      const { locations, count } = await getLocations(config);
+      const { locations, count, meta } = await getLocations(config);
       const maxItems = tokenSaverMode ? 500 : 2000;
       const prepared = prepareMasterDataForClaudeMatching(
         locations,
@@ -200,15 +216,26 @@ async function executeTool(
             .join(" "),
         maxItems
       );
-      return compactJson({
-        success: true,
-        totalInAccount: count,
-        returned: prepared.items.length,
-        truncated: prepared.truncated,
-        matchingNote:
-          "Full catalog returned for semantic matching. Compare document names/addresses against all records using fuzzy reasoning — exact text match is not required.",
-        locations: summarizeLocationsForClaude(prepared.items),
-      });
+      return {
+        content: compactJson({
+          success: true,
+          totalInAccount: count,
+          returned: prepared.items.length,
+          truncated: prepared.truncated,
+          apiFetch: {
+            rawFromApi: meta.rawFromApi,
+            normalized: count,
+            droppedDuringNormalize: meta.droppedDuringNormalize,
+            duplicatesSkipped: meta.duplicatesSkipped,
+            pagesFetched: meta.pagesFetched,
+            reportedTotal: meta.reportedTotal,
+            endpoint: `GET /Integration/Locations`,
+          },
+          matchingNote:
+            "Full catalog returned for semantic matching. When the user asks how many locations exist, state totalInAccount exactly from this response. If reportedTotal > totalInAccount, mention records may be missing. Do not guess a lower count.",
+          locations: summarizeLocationsForClaude(prepared.items),
+        }),
+      };
     }
 
     if (toolName === "lookup_event_details") {
@@ -222,10 +249,12 @@ async function executeTool(
           : undefined;
 
       if (!lotSerial?.trim() && !purchaseOrder?.trim()) {
-        return JSON.stringify({
-          success: false,
-          error: "Provide at least one of lot_serial or purchase_order.",
-        });
+        return {
+          content: JSON.stringify({
+            success: false,
+            error: "Provide at least one of lot_serial or purchase_order.",
+          }),
+        };
       }
 
       const { data } = await getEventDetails(config, {
@@ -234,95 +263,192 @@ async function executeTool(
         performTraceback,
       });
 
-      return compactJson({
-        success: true,
-        query: {
-          lotSerial: lotSerial?.trim() || null,
-          purchaseOrder: purchaseOrder?.trim() || null,
-          performTraceback: performTraceback ?? true,
-        },
-        data: tokenSaverMode ? truncateEventDetailsData(data) : data,
-      });
+      return {
+        content: compactJson({
+          success: true,
+          query: {
+            lotSerial: lotSerial?.trim() || null,
+            purchaseOrder: purchaseOrder?.trim() || null,
+            performTraceback: performTraceback ?? true,
+          },
+          data: tokenSaverMode ? truncateEventDetailsData(data) : data,
+        }),
+      };
+    }
+
+    if (toolName === "get_inventory") {
+      const productIds = Array.isArray(toolInput.product_ids)
+        ? toolInput.product_ids.filter((id): id is string => typeof id === "string")
+        : typeof toolInput.product_id === "string"
+          ? [toolInput.product_id]
+          : [];
+      const locationIds = Array.isArray(toolInput.location_ids)
+        ? toolInput.location_ids.filter((id): id is string => typeof id === "string")
+        : typeof toolInput.location_id === "string"
+          ? [toolInput.location_id]
+          : [];
+      const asOf =
+        typeof toolInput.as_of === "string" && toolInput.as_of.trim()
+          ? toolInput.as_of.trim()
+          : undefined;
+
+      if (!productIds.length && !locationIds.length) {
+        return {
+          content: JSON.stringify({
+            success: false,
+            error: "Provide at least one of product_ids or location_ids.",
+          }),
+        };
+      }
+
+      const inventory = await getInventory(config, { productIds, locationIds });
+      return {
+        content: compactJson({
+          success: true,
+          query: {
+            productIds,
+            locationIds,
+            asOf: asOf ?? null,
+          },
+          endpoint: "GET /Integration/Inventory",
+          usageNote:
+            "Inventory is a timeline per lot/location. When validating an event, use quantityAsOfEventTime (record with latest eventDate <= the event EventTime). quantityLatest is the most recent snapshot regardless of event time.",
+          inventory: summarizeInventoryForClaude(inventory, asOf),
+        }),
+      };
     }
 
     if (toolName === "create_product") {
       const products = toolInput.products as Record<string, unknown>[] | undefined;
       if (!products?.length) {
-        return JSON.stringify({
-          success: false,
-          error: "No products provided. The products array is required.",
-        });
+        return {
+          content: JSON.stringify({
+            success: false,
+            error: "No products provided. The products array is required.",
+          }),
+        };
       }
 
       const result = await createProducts(config, products);
-      return compactJson({
-        success: result.ok,
-        status: result.status,
-        statusText: result.statusText,
-        response: result.json ?? result.bodyText,
-      });
+      return {
+        content: compactJson({
+          success: result.ok,
+          status: result.status,
+          statusText: result.statusText,
+          response: result.json ?? result.bodyText,
+        }),
+        integrationCall: captureIntegrationCallFromTool(
+          toolName,
+          toolInput,
+          config,
+          callId,
+          result
+        ) ?? undefined,
+      };
     }
 
     if (toolName === "create_location") {
       const locations = toolInput.locations as Record<string, unknown>[] | undefined;
       if (!locations?.length) {
-        return JSON.stringify({
-          success: false,
-          error: "No locations provided. The locations array is required.",
-        });
+        return {
+          content: JSON.stringify({
+            success: false,
+            error: "No locations provided. The locations array is required.",
+          }),
+        };
       }
 
       const result = await createLocations(config, locations);
-      return compactJson({
-        success: result.ok,
-        status: result.status,
-        statusText: result.statusText,
-        response: result.json ?? result.bodyText,
-      });
+      return {
+        content: compactJson({
+          success: result.ok,
+          status: result.status,
+          statusText: result.statusText,
+          response: result.json ?? result.bodyText,
+        }),
+        integrationCall: captureIntegrationCallFromTool(
+          toolName,
+          toolInput,
+          config,
+          callId,
+          result
+        ) ?? undefined,
+      };
     }
 
     if (toolName === "submit_events" || toolName === "submit_receive_event") {
       const events = toolInput.events as Record<string, unknown>[] | undefined;
       if (!events?.length) {
-        return JSON.stringify({
-          success: false,
-          error: "No events provided. The events array is required.",
-        });
+        return {
+          content: JSON.stringify({
+            success: false,
+            error: "No events provided. The events array is required.",
+          }),
+        };
       }
 
       const result = await submitEvents(config, events);
-      return compactJson({
-        success: result.ok,
-        status: result.status,
-        statusText: result.statusText,
-        response: result.json ?? result.bodyText,
-      });
+      return {
+        content: compactJson({
+          success: result.ok,
+          status: result.status,
+          statusText: result.statusText,
+          response: result.json ?? result.bodyText,
+        }),
+        integrationCall: captureIntegrationCallFromTool(
+          toolName,
+          toolInput,
+          config,
+          callId,
+          result
+        ) ?? undefined,
+      };
     }
 
     if (toolName === "delete_event") {
       const eventId = toolInput.event_id as string | undefined;
       if (!eventId?.trim()) {
-        return JSON.stringify({
-          success: false,
-          error: "No event_id provided. The event_id is required.",
-        });
+        return {
+          content: JSON.stringify({
+            success: false,
+            error: "No event_id provided. The event_id is required.",
+          }),
+        };
       }
 
       const result = await deleteEvent(config, eventId);
-      return compactJson({
-        success: result.ok,
-        status: result.status,
-        statusText: result.statusText,
-        response: result.json ?? result.bodyText,
-      });
+      return {
+        content: compactJson({
+          success: result.ok,
+          status: result.status,
+          statusText: result.statusText,
+          response: result.json ?? result.bodyText,
+        }),
+        integrationCall: captureIntegrationCallFromTool(
+          toolName,
+          toolInput,
+          config,
+          callId,
+          result
+        ) ?? undefined,
+      };
     }
 
-    return JSON.stringify({ success: false, error: `Unknown tool: ${toolName}` });
+    return { content: JSON.stringify({ success: false, error: `Unknown tool: ${toolName}` }) };
   } catch (error) {
-    return JSON.stringify({
-      success: false,
-      error: error instanceof Error ? error.message : "Unknown tool execution error",
-    });
+    const message = error instanceof Error ? error.message : "Unknown tool execution error";
+    const integrationCall = captureIntegrationCallFromTool(
+      toolName,
+      toolInput,
+      config,
+      callId,
+      undefined,
+      message
+    );
+    return {
+      content: JSON.stringify({ success: false, error: message }),
+      integrationCall: integrationCall ?? undefined,
+    };
   }
 }
 
@@ -334,7 +460,14 @@ export async function runChatWithTools(
   contextMode: ContextMode = "recent",
   workflowContext?: WorkflowContext,
   anthropicApiKey?: string
-): Promise<{ content: string; toolCalls: string[]; model: string; debug: ApiTurnDebug }> {
+): Promise<{
+  content: string;
+  toolCalls: string[];
+  integrationCalls: IntegrationCallDebug[];
+  model: string;
+  debug: ApiTurnDebug;
+  blockedFalseSuccess?: boolean;
+}> {
   const anthropic = createAnthropicClient(anthropicApiKey);
 
   const model = resolveClaudeModel(claudeModel);
@@ -349,8 +482,34 @@ export async function runChatWithTools(
       : tool
   );
   const toolCalls: string[] = [];
+  const integrationCalls: IntegrationCallDebug[] = [];
   const debugRounds: ApiRequestRound[] = [];
   const maxIterations = 12;
+  let writeRetryUsed = false;
+
+  const lastUserText =
+    [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+
+  const finalizeTurn = (content: string) => {
+    const gated = gateFalseWriteSuccessContent({
+      content,
+      integrationCalls,
+      toolCalls,
+      lastUserText,
+    });
+    return {
+      content: gated.content,
+      toolCalls,
+      integrationCalls,
+      model,
+      debug: {
+        model,
+        rounds: debugRounds,
+        totalUsage: sumTokenUsage(debugRounds),
+      },
+      blockedFalseSuccess: gated.blockedFalseSuccess,
+    };
+  };
 
   for (let i = 0; i < maxIterations; i++) {
     const messagesForRequest = applyConversationCacheBreakpoint(anthropicMessages);
@@ -398,16 +557,28 @@ export async function runChatWithTools(
       const textBlocks = response.content.filter(
         (block): block is Anthropic.TextBlock => block.type === "text"
       );
-      return {
-        content: textBlocks.map((b) => b.text).join("\n") || "(No response generated)",
-        toolCalls,
-        model,
-        debug: {
-          model,
-          rounds: debugRounds,
-          totalUsage: sumTokenUsage(debugRounds),
-        },
-      };
+      const content =
+        textBlocks.map((b) => b.text).join("\n") || "(No response generated)";
+
+      const shouldForceWrite =
+        !writeRetryUsed &&
+        !hasSuccessfulWrite(integrationCalls) &&
+        needsWriteVerification({ lastUserText, assistantText: content });
+
+      if (shouldForceWrite && i < maxIterations - 1) {
+        writeRetryUsed = true;
+        anthropicMessages.push({
+          role: "assistant",
+          content: response.content,
+        });
+        anthropicMessages.push({
+          role: "user",
+          content: FORCE_WRITE_RETRY_MESSAGE,
+        });
+        continue;
+      }
+
+      return finalizeTurn(content);
     }
 
     anthropicMessages.push({
@@ -419,12 +590,16 @@ export async function runChatWithTools(
 
     for (const toolUse of toolUseBlocks) {
       toolCalls.push(toolUse.name);
-      const result = await executeTool(
+      const { content: result, integrationCall } = await executeTool(
         toolUse.name,
         toolUse.input as Record<string, unknown>,
         config,
-        tokenSaverMode
+        tokenSaverMode,
+        toolUse.id
       );
+      if (integrationCall) {
+        integrationCalls.push(integrationCall);
+      }
       toolResults.push({
         type: "tool_result",
         tool_use_id: toolUse.id,
@@ -438,15 +613,7 @@ export async function runChatWithTools(
     });
   }
 
-  return {
-    content:
-      "I reached the maximum number of tool-call rounds for this turn. If you were creating products or locations, I should batch them into one create_product and one create_location call — please say \"continue\" and I will retry with batched requests.",
-    toolCalls,
-    model,
-    debug: {
-      model,
-      rounds: debugRounds,
-      totalUsage: sumTokenUsage(debugRounds),
-    },
-  };
+  return finalizeTurn(
+    "I reached the maximum number of tool-call rounds for this turn. If you were creating products or locations, I should batch them into one create_product and one create_location call — please say \"continue\" and I will retry with batched requests."
+  );
 }

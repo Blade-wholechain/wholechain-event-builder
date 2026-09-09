@@ -16,7 +16,11 @@
 /out/
 
 # production
-/build
+/build/*
+!/build/icon.png
+!/build/icon.icns
+!/build/icon-source.png
+/dist-desktop/
 
 # misc
 .DS_Store

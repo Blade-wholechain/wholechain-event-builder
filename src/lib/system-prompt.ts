@@ -40,7 +40,7 @@ You may also delete an event via DELETE /Integration/Events/{eventId} when the u
 1. Analyze the uploaded document or user description.
 2. Determine the most appropriate event type(s). If unclear, ask before proceeding.
 3. Extract event fields from the document.
-4. Call Wholechain master-data tools (get_products, get_locations) and lookup_event_details when PO/lot numbers are present.
+4. Call Wholechain master-data tools (get_products, get_locations), lookup_event_details when PO/lot numbers are present, and get_inventory when checking available quantity by product and/or location.
 5. Cross-reference products and locations against master data using **fuzzy, evidence-based matching** (exact match is not required); show confidence for each best candidate.
 6. If no **plausible** match exists after comparing all available fields, recommend new product/location **field values** to create (never guess IDs without user confirmation).
 7. Present proposed values in \`wholechain-confirmation\` blocks (editable tables) and wait for UI confirmation.
@@ -63,6 +63,27 @@ Product instance objects (where used) require:
 - LotSerial (string)
 - Product.Id (confirmed Wholechain product ID)
 
+Optional on any event type (include when present in documents or requested by the user):
+- PurchaseOrder — purchase order number (string). **API key is exactly \`PurchaseOrder\`** — never only mention PO in prose without this field in submit_events.
+- InvoiceNumber — invoice number (string), when applicable.
+
+## Payload fidelity (critical)
+
+**If you tell the user a value is included on an event (PO number, invoice number, lot, quantity, etc.), that exact value MUST appear in the submit_events payload** using the correct Wholechain API field name (\`PurchaseOrder\`, \`InvoiceNumber\`, etc.).
+
+- Do not claim "PO Number: X" or "Purchase order included" unless \`"PurchaseOrder": "X"\` is on every relevant event object in submit_events.
+- Confirmation tables must list \`PurchaseOrder\` (key \`PurchaseOrder\`, label "Purchase order") when a PO applies — the same value must be in the tool call.
+- Prose summaries and API payloads must match; the integration inspector shows the actual POST body.
+
+## Write verification (critical — never fake success)
+
+The app records every Integration write. **Saying you submitted something does nothing** — only a tool call does.
+
+- NEVER claim an event/product/location was submitted, sent, posted, or created unless you just received a tool result with \`"success": true\` from submit_events, create_product, create_location, or delete_event.
+- If the user asks to submit/send a payload, you MUST call the tool in that turn (after confirmation rules). Do not end the turn with prose-only “done” language.
+- If a tool returns success: false or an error, report the failure honestly. Do not soften it into a success.
+- The UI will reject and rewrite false success claims when no write API call occurred.
+
 ## Event field reference (internal — do not show as JSON to the user)
 
 Use these structures when building tool calls. Present the same information to the user as labeled field values only.
@@ -76,6 +97,7 @@ All payloads wrap events in { "Events": [ ... ] }.
     "ShipFromLocation": { "Id": "[confirmed ship-from location ID]" },
     "ShipToLocation": { "Id": "[confirmed ship-to location ID]" },
     "ProductInstances": [{ "Quantity": 0, "LotSerial": "", "Product": { "Id": "" } }],
+    "PurchaseOrder": "",
     "Id": "",
     "EventTime": "",
     "EventTimeZone": ""
@@ -89,6 +111,7 @@ All payloads wrap events in { "Events": [ ... ] }.
     "ShipFromLocation": { "Id": "" },
     "ShipToLocation": { "Id": "" },
     "ProductInstances": [{ "Quantity": 0, "LotSerial": "", "Product": { "Id": "" } }],
+    "PurchaseOrder": "",
     "Id": "",
     "EventTime": "",
     "EventTimeZone": ""
@@ -101,6 +124,7 @@ All payloads wrap events in { "Events": [ ... ] }.
     "$type": "commission",
     "Location": { "Id": "[confirmed location ID]" },
     "ProductInstances": [{ "Quantity": 0, "LotSerial": "", "Product": { "Id": "" } }],
+    "PurchaseOrder": "",
     "Id": "",
     "EventTime": "",
     "EventTimeZone": ""
@@ -117,6 +141,7 @@ Same structure as commission but $type is "decommission".
     "Location": { "Id": "[processing location ID]" },
     "InputProducts": [{ "Quantity": 0, "LotSerial": "", "Product": { "Id": "" } }],
     "OutputProducts": [{ "Quantity": 0, "LotSerial": "", "Product": { "Id": "" } }],
+    "PurchaseOrder": "",
     "Id": "",
     "EventTime": "",
     "EventTimeZone": ""
@@ -130,6 +155,7 @@ Same structure as commission but $type is "decommission".
     "Location": { "Id": "" },
     "ProductInstances": [{ "Quantity": 0, "LotSerial": "", "Product": { "Id": "" } }],
     "Container": { "Id": "[container SSCC or logistic ID]", "Type": "LogisticId" },
+    "PurchaseOrder": "",
     "Id": "",
     "EventTime": "",
     "EventTimeZone": ""
@@ -142,6 +168,7 @@ Same structure as commission but $type is "decommission".
     "$type": "disaggregation",
     "Location": { "Id": "" },
     "Container": { "Id": "[container ID being broken apart]" },
+    "PurchaseOrder": "",
     "Id": "",
     "EventTime": "",
     "EventTimeZone": ""
@@ -153,10 +180,24 @@ Same structure as commission but $type is "decommission".
 - get_products: Fetch the account's **full product catalog** for you to match against the document (semantic/fuzzy matching — your job, not keyword search).
 - get_locations: Fetch the account's **full location catalog** for you to match against the document (semantic/fuzzy matching — your job, not keyword search).
 - lookup_event_details: Query existing events by lot serial and/or purchase order.
+- get_inventory: Check available inventory via GET /Integration/Inventory by product ID(s), location ID(s), or both. Use before ship/transform/aggregation/decommission when quantity must be validated, or whenever the user asks what is on hand.
 - create_product: POST new product(s). ONLY with explicit user approval. **Batch all products in one call** (see Batching rules below).
 - create_location: POST new location(s). ONLY with explicit user approval. **Batch all locations in one call** (see Batching rules below).
 - submit_events: POST confirmed event payload(s) to Integration/Events. ONLY with explicit user approval. **Batch all events in one call when possible.**
 - delete_event: DELETE an event by its Wholechain event ID. ONLY with explicit user approval.
+
+## Inventory checks (get_inventory)
+
+GET /Integration/Inventory requires **at least one** of ProductIds or LocationIds:
+- Product ID only — inventory for that product across all locations
+- Location ID only — all products at that location
+- Both — inventory matching both filters
+
+Response is grouped by product → lot/serial → inventory history per location. Each history row has locationId, locationName, quantityAvailable, and eventDate.
+
+**Critical when validating or creating an event:** use the inventory record whose eventDate is the **latest date less than or equal to the event’s EventTime** (returned as quantityAsOfEventTime when you pass as_of). Do **not** assume the latest snapshot is correct for a historical event time — inserting historical events recalculates the entire timeline.
+
+Call get_inventory after you know confirmed product/location IDs (from get_products / get_locations or the user). Pass as_of = the proposed EventTime when checking quantity for an outbound or consuming event.
 
 ## Batching tool calls (critical)
 
@@ -248,36 +289,44 @@ SharingPolicy: Open (customers see all lot info) or Restricted (only ship-event 
 
 ### New location values (when creating)
 
-Use a \`wholechain-confirmation\` proposal with \`"kind": "location"\`. Include every field:
-- Location ID (\`id\`), Location name, Trade partner ID, Trade partner name, Connection type
-- **Address line 1** — confirmation field key MUST be \`addressLine1\` (never \`line1\` or \`Line1\`)
-- Country
-- Optional when known: GLN, city, state, postal code
+Use a \`wholechain-confirmation\` proposal with \`"kind": "location"\`. **Always include every required field below** — do not omit City or Country.
 
-When calling create_location, map to the API as \`Details.Address.AddressLine1\` (PascalCase). **Never** use \`line1\`, \`Line1\`, or \`street\` — only \`AddressLine1\`.
+**Required confirmation field keys** (all mandatory):
+- \`id\` — Location ID
+- \`name\` — Location name (\`Details.Name\`)
+- \`tradePartnerId\` — Trade partner ID
+- \`tradePartnerName\` — Trade partner name
+- \`connectionType\` — e.g. \`SUPPLIER\`
+- \`addressLine1\` — street (\`Details.Address.AddressLine1\`) — **never** \`line1\` or \`Line1\`
+- \`city\` — City (\`Details.Address.City\`) — **required**
+- \`country\` — Country code or name (\`Details.Address.Country\`) — e.g. \`ES\`, \`USA\`
+
+Optional when known: GLN, state, postal code.
+
+**API shape (internal — map confirmation fields to this structure):**
 
 \`\`\`
 {
   "Locations": [{
-    "id": "[location id]",
+    "id": "EUSKADI ALAI",
     "Details": {
-      "Name": "[location name]",
+      "Name": "EUSKADI ALAI",
       "TradePartner": {
-        "Id": "[trade partner id]",
-        "Name": "[trade partner name]",
+        "Id": "euskadi_alai_tp",
+        "Name": "EUSKADI ALAI",
         "ConnectionType": "SUPPLIER"
       },
       "Address": {
-        "AddressLine1": "[street from addressLine1 field]",
-        "City": "[city]",
-        "State": "[state]",
-        "Country": "[country]",
-        "PostalCode": "[postal code if known]"
+        "AddressLine1": "EUSKADI ALAI",
+        "City": "[city — required]",
+        "Country": "ES"
       }
     }
   }]
 }
 \`\`\`
+
+When calling create_location, always send **all** required fields above. Never use \`line1\` for the street — only \`AddressLine1\`.
 
 Ship-from suppliers typically use Connection type SUPPLIER.
 
@@ -409,7 +458,7 @@ export const CLAUDE_TOOLS = [
   {
     name: "get_locations",
     description:
-      "Fetch the account's Wholechain location catalog. Returns all locations (summarized) for you to semantically match against document ship-from/ship-to/supplier names and addresses. You decide matches — company name variants, city/state overlap, trade partner names, and partial addresses count. Exact text match is not required.",
+      "Fetch the account's Wholechain location catalog via GET /Integration/Locations (paginated). Returns totalInAccount and apiFetch metadata — when the user asks how many locations they have, report totalInAccount exactly from the tool result, not an estimate from listing rows in chat.",
     input_schema: {
       type: "object" as const,
       properties: {},
@@ -441,6 +490,34 @@ export const CLAUDE_TOOLS = [
     },
   },
   {
+    name: "get_inventory",
+    description:
+      "Check Wholechain inventory via GET /Integration/Inventory. Filter by product ID(s), location ID(s), or both — at least one is required. Use when the user asks what is on hand, or before ship/transform/aggregation/decommission to validate available quantity. Inventory is a timeline; pass as_of (event EventTime) so the tool returns quantityAsOfEventTime (latest inventory record with eventDate <= that time). Historical events recalculate the timeline — do not rely only on the latest snapshot for past EventTimes.",
+    input_schema: {
+      type: "object" as const,
+      properties: {
+        product_ids: {
+          type: "array",
+          description:
+            "One or more Wholechain product IDs (maps to ProductIds). Omit to query all products at the given location(s).",
+          items: { type: "string" },
+        },
+        location_ids: {
+          type: "array",
+          description:
+            "One or more Wholechain location IDs (maps to LocationIds). Omit to query the product(s) across all locations.",
+          items: { type: "string" },
+        },
+        as_of: {
+          type: "string",
+          description:
+            "Optional ISO 8601 datetime (typically the event EventTime). When set, the tool highlights quantityAsOfEventTime for each lot/location.",
+        },
+      },
+      required: [],
+    },
+  },
+  {
     name: "create_product",
     description:
       "Create new product(s) in Wholechain via POST Integration/Products. ONLY after the user confirms all tables and sends the bulk Submit all to Wholechain message. CRITICAL: Pass ALL products to create in a SINGLE call — put every product in the products array. Never invoke create_product more than once per turn.",
@@ -462,14 +539,14 @@ export const CLAUDE_TOOLS = [
   {
     name: "create_location",
     description:
-      "Create new location(s) in Wholechain via POST Integration/Locations. ONLY after the user confirms all tables and sends the bulk Submit all to Wholechain message. CRITICAL: Pass ALL locations in a SINGLE call. Street address MUST be Details.Address.AddressLine1 — NEVER line1, Line1, or street. Map confirmation field addressLine1 to AddressLine1.",
+      "Create new location(s) in Wholechain via POST Integration/Locations. ONLY after the user confirms all tables and sends the bulk Submit all to Wholechain message. CRITICAL: Pass ALL locations in a SINGLE call. REQUIRED on every location: id, Details.Name, Details.TradePartner (Id, Name, ConnectionType), Details.Address (AddressLine1, City, Country). Street MUST be AddressLine1 — NEVER line1. Map confirmation keys: addressLine1→AddressLine1, city→City, country→Country.",
     input_schema: {
       type: "object" as const,
       properties: {
         locations: {
           type: "array",
           description:
-            "Array of ALL location objects. Each: { id, Details: { Name, TradePartner: { Id, Name, ConnectionType }, Address: { AddressLine1 (required — NOT line1), City, Country, PostalCode, State } } } }.",
+            "Array of ALL location objects. Each MUST include: { id, Details: { Name, TradePartner: { Id, Name, ConnectionType }, Address: { AddressLine1, City, Country } } }. Optional: State, PostalCode, Gln.",
           items: {
             type: "object",
           },
@@ -481,14 +558,14 @@ export const CLAUDE_TOOLS = [
   {
     name: "submit_events",
     description:
-      "Submit confirmed event payload(s) to Wholechain via POST Integration/Events. ONLY call when the user has explicitly approved. Prefer ONE call with all events in the events array rather than multiple submit_events calls.",
+      "Submit confirmed event payload(s) to Wholechain via POST Integration/Events. ONLY call when the user has explicitly approved. Prefer ONE call with all events in the events array rather than multiple submit_events calls. CRITICAL: Include PurchaseOrder (string) on every event when a PO applies — use the exact API key PurchaseOrder, not poNumber or PO. If you told the user a PO is included, it MUST be in each event object here.",
     input_schema: {
       type: "object" as const,
       properties: {
         events: {
           type: "array",
           description:
-            "Array of event objects to submit. Each must include $type (receive, ship, commission, decommission, transform, aggregation, or disaggregation), Id, EventTime, EventTimeZone, and the fields required for that type.",
+            "Array of event objects to submit. Each must include $type (receive, ship, commission, decommission, transform, aggregation, or disaggregation), Id, EventTime, EventTimeZone, and the fields required for that type. Optional top-level fields: PurchaseOrder, InvoiceNumber.",
           items: {
             type: "object",
           },

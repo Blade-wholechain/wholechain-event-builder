@@ -9,6 +9,7 @@ import type {
   ChatAttachment,
   ChatMessage,
   ConfirmationProposal,
+  IntegrationCallDebug,
   WorkflowContext,
   WorkflowDocumentAssignment,
   WorkflowRun,
@@ -23,9 +24,12 @@ import {
   getProposalOrder,
   proposalKey,
 } from "@/lib/confirmation-blocks";
+import { gateFalseWriteSuccessContent } from "@/lib/submit-truth-gate";
 import { DocumentUpload } from "./DocumentUpload";
 import { WorkflowDocumentUpload } from "./workflows/WorkflowDocumentUpload";
 import { MessageBubble } from "./MessageBubble";
+import { VoiceInputButton } from "./VoiceInputButton";
+import { useSpeechToText } from "@/hooks/useSpeechToText";
 
 interface ChatInterfaceProps {
   config: AppConfig;
@@ -104,6 +108,12 @@ export function ChatInterface({
   const [workflowUploads, setWorkflowUploads] = useState<WorkflowStageUpload[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [toolCallsByMessage, setToolCallsByMessage] = useState<Record<string, string[]>>({});
+  const [integrationCallsByMessage, setIntegrationCallsByMessage] = useState<
+    Record<string, IntegrationCallDebug[]>
+  >({});
+  const [blockedWriteByMessage, setBlockedWriteByMessage] = useState<Record<string, boolean>>(
+    {}
+  );
   const [apiDebugByMessage, setApiDebugByMessage] = useState<Record<string, ApiTurnDebug>>({});
   const [apiDebugPendingId, setApiDebugPendingId] = useState<string | null>(null);
   const [apiDebugErrorByMessage, setApiDebugErrorByMessage] = useState<Record<string, string>>({});
@@ -112,8 +122,53 @@ export function ChatInterface({
   const [proposalEdits, setProposalEdits] = useState<Record<string, ConfirmationProposal>>({});
   const [focusProposalId, setFocusProposalId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [speechError, setSpeechError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const dictationBaseRef = useRef("");
+
+  const appendFinalTranscript = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      return dictationBaseRef.current;
+    }
+    const base = dictationBaseRef.current;
+    const needsSpace = base.length > 0 && !/\s$/.test(base);
+    dictationBaseRef.current = `${base}${needsSpace ? " " : ""}${trimmed}`;
+    return dictationBaseRef.current;
+  };
+
+  const speech = useSpeechToText({
+    onTranscript: (text, isFinal) => {
+      setSpeechError(null);
+      if (isFinal) {
+        setInput(appendFinalTranscript(text));
+        return;
+      }
+
+      const interim = text.trim();
+      const base = dictationBaseRef.current;
+      const needsSpace = base.length > 0 && interim.length > 0 && !/\s$/.test(base);
+      setInput(`${base}${needsSpace ? " " : ""}${interim}`);
+    },
+    onListeningChange: (listening) => {
+      if (listening) {
+        setSpeechError(null);
+      }
+    },
+    onError: (message) => {
+      if (message) {
+        setSpeechError(message);
+      }
+    },
+  });
+
+  const handleSpeechToggle = () => {
+    if (!speech.isListening) {
+      dictationBaseRef.current = textareaRef.current?.value ?? input;
+    }
+    speech.toggle();
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -194,6 +249,8 @@ export function ChatInterface({
 
     if ((!trimmed && !atts.length) || isLoading) return;
 
+    speech.stop();
+
     if (!config.anthropicApiKey.trim()) {
       setError("Add your Claude API key in Settings before sending messages.");
       return;
@@ -259,7 +316,9 @@ export function ChatInterface({
       const data = (await response.json()) as {
         content?: string;
         toolCalls?: string[];
+        integrationCalls?: IntegrationCallDebug[];
         debug?: ApiTurnDebug;
+        blockedFalseSuccess?: boolean;
         error?: string;
       };
 
@@ -268,10 +327,21 @@ export function ChatInterface({
       }
 
       const assistantId = uuidv4();
+      const gated = gateFalseWriteSuccessContent({
+        content: data.content || "(No response)",
+        integrationCalls: data.integrationCalls ?? [],
+        toolCalls: data.toolCalls ?? [],
+        lastUserText: userMessage.content,
+      });
+      const assistantContent = gated.content;
+      const blockedFalseSuccess = Boolean(
+        data.blockedFalseSuccess || gated.blockedFalseSuccess
+      );
+
       const assistantMessage: ChatMessage = {
         id: assistantId,
         role: "assistant",
-        content: data.content || "(No response)",
+        content: assistantContent,
         timestamp: Date.now(),
       };
 
@@ -283,12 +353,31 @@ export function ChatInterface({
           [assistantId]: data.toolCalls!,
         }));
 
-        const submitted = data.toolCalls.some(
-          (t) => t === "submit_events" || t === "submit_receive_event"
-        );
+        const submitted =
+          !blockedFalseSuccess &&
+          (data.integrationCalls ?? []).some(
+            (call) =>
+              call.ok &&
+              (call.path === "Events" || call.path.startsWith("Events/")) &&
+              call.method === "POST"
+          );
         if (submitted && onWorkflowEventSubmitted) {
           onWorkflowEventSubmitted();
         }
+      }
+
+      if (data.integrationCalls?.length) {
+        setIntegrationCallsByMessage((prev) => ({
+          ...prev,
+          [assistantId]: data.integrationCalls!,
+        }));
+      }
+
+      if (blockedFalseSuccess) {
+        setBlockedWriteByMessage((prev) => ({
+          ...prev,
+          [assistantId]: true,
+        }));
       }
 
       if (data.debug) {
@@ -324,13 +413,17 @@ export function ChatInterface({
   const clearChat = () => {
     syncMessages([welcome]);
     setToolCallsByMessage({});
+    setIntegrationCallsByMessage({});
     setApiDebugByMessage({});
     setApiDebugPendingId(null);
     setApiDebugErrorByMessage({});
+    setBlockedWriteByMessage({});
     setConfirmedProposalIds(new Set());
     setSubmittedProposalIds(new Set());
     setProposalEdits({});
     setFocusProposalId(null);
+    setSpeechError(null);
+    speech.stop();
     setError(null);
   };
 
@@ -373,6 +466,8 @@ export function ChatInterface({
             key={message.id}
             message={message}
             toolCalls={toolCallsByMessage[message.id]}
+            integrationCalls={integrationCallsByMessage[message.id]}
+            blockedFalseSuccess={blockedWriteByMessage[message.id]}
             apiDebug={apiDebugByMessage[message.id]}
             apiDebugPending={apiDebugPendingId === message.id}
             apiDebugError={apiDebugErrorByMessage[message.id]}
@@ -433,7 +528,12 @@ export function ChatInterface({
           <textarea
             ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (speech.isListening) {
+                dictationBaseRef.current = e.target.value;
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -441,13 +541,25 @@ export function ChatInterface({
               }
             }}
             placeholder={
-              workflowRun
-                ? "Add a note with your uploads, or send documents for Wholechain AI to classify..."
-                : "Describe your event or ask Claude to analyze an upload..."
+              speech.isListening
+                ? "Listening… speak now"
+                : workflowRun
+                  ? "Add a note with your uploads, or send documents for Wholechain AI to classify..."
+                  : "Describe your event, dictate with the mic, or ask Claude to analyze an upload..."
             }
             rows={2}
             disabled={isLoading}
-            className="flex-1 resize-none rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-wholechain-500/30 focus:border-wholechain-500 disabled:opacity-50 bg-white dark:bg-slate-950 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+            className={`flex-1 resize-none rounded-xl border px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-wholechain-500/30 focus:border-wholechain-500 disabled:opacity-50 bg-white dark:bg-slate-950 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${
+              speech.isListening
+                ? "border-red-300 dark:border-red-700 ring-2 ring-red-500/20"
+                : "border-slate-200 dark:border-slate-700"
+            }`}
+          />
+          <VoiceInputButton
+            isListening={speech.isListening}
+            isSupported={speech.isSupported}
+            disabled={isLoading}
+            onToggle={handleSpeechToggle}
           />
           <button
             type="submit"
@@ -462,6 +574,15 @@ export function ChatInterface({
             )}
           </button>
         </div>
+        {speech.isListening ? (
+          <p className="mt-2 text-xs text-red-600 dark:text-red-400 flex items-center gap-2">
+            <span className="inline-flex w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+            Dictating in {speech.language} — words appear as you speak. Click the mic to stop.
+          </p>
+        ) : null}
+        {speechError ? (
+          <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{speechError}</p>
+        ) : null}
       </form>
     </div>
   );

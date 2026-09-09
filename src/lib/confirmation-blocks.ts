@@ -238,17 +238,18 @@ Before ANY create_product, create_location, or submit_events call, present propo
     },
     {
       "id": "new-location-1",
-      "title": "New location: Supplier warehouse",
+      "title": "New location: EUSKADI ALAI",
       "kind": "location",
       "order": 2,
       "fields": [
-        { "key": "id", "label": "Location ID", "value": "supplier_wh_01" },
-        { "key": "name", "label": "Location name", "value": "Supplier warehouse" },
-        { "key": "tradePartnerId", "label": "Trade partner ID", "value": "supplier_tp" },
-        { "key": "tradePartnerName", "label": "Trade partner name", "value": "Acme Supplier" },
+        { "key": "id", "label": "Location ID", "value": "EUSKADI ALAI" },
+        { "key": "name", "label": "Location name", "value": "EUSKADI ALAI" },
+        { "key": "tradePartnerId", "label": "Trade partner ID", "value": "euskadi_alai_tp" },
+        { "key": "tradePartnerName", "label": "Trade partner name", "value": "EUSKADI ALAI" },
         { "key": "connectionType", "label": "Connection type", "value": "SUPPLIER" },
-        { "key": "addressLine1", "label": "Address line 1", "value": "123 Main St" },
-        { "key": "country", "label": "Country", "value": "USA" }
+        { "key": "addressLine1", "label": "Address line 1", "value": "EUSKADI ALAI" },
+        { "key": "city", "label": "City", "value": "Bilbao" },
+        { "key": "country", "label": "Country", "value": "ES" }
       ]
     },
     {
@@ -259,7 +260,8 @@ Before ANY create_product, create_location, or submit_events call, present propo
       "stageOrder": 3,
       "fields": [
         { "key": "ProductId", "label": "Product ID", "value": "roma_tomatoes_25lb" },
-        { "key": "Quantity", "label": "Quantity", "value": "100" }
+        { "key": "Quantity", "label": "Quantity", "value": "100" },
+        { "key": "PurchaseOrder", "label": "Purchase order", "value": "PO-12345" }
       ]
     }
   ]
@@ -268,8 +270,9 @@ Before ANY create_product, create_location, or submit_events call, present propo
 
 **Rules:**
 - Set \`kind\` to \`"product"\`, \`"location"\`, or \`"event"\` on every proposal.
-- For locations, use field key \`addressLine1\` for street (never \`line1\`). Map to API \`AddressLine1\` when calling create_location.
+- For **locations**, always include these **8 required** field keys: \`id\`, \`name\`, \`tradePartnerId\`, \`tradePartnerName\`, \`connectionType\`, \`addressLine1\`, \`city\`, \`country\`. Never omit \`city\`. Use \`addressLine1\` for street (never \`line1\`) — maps to API \`AddressLine1\`.
 - Include **every** field you will send to the API.
+- When documents or the user specify a **purchase order**, add \`PurchaseOrder\` to every affected event proposal (key \`PurchaseOrder\`) and include the same value in submit_events — never claim a PO is attached without this field in the payload.
 - Use \`order\` (or \`stageOrder\` for workflow events) so the user confirms **in sequence** — products/locations before events when creating new master data.
 - Do **not** duplicate as markdown tables.
 - Do **not** call create_product, create_location, or submit_events until the user sends \`[Confirm and submit all remaining items from UI]\` with all confirmed values.

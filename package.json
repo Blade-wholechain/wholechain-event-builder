@@ -1,18 +1,27 @@
 {
-  "name": "wholechain-receive-chat",
+  "name": "wholechain-ai",
   "version": "0.1.0",
   "private": true,
+  "description": "wholechain AI — TRACE. TRUST. TRANSFORM. INTELLIGENTLY.",
+  "author": "Wholechain",
+  "main": "electron/main.js",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "desktop": "electron .",
+    "desktop:build": "npm run build && bash scripts/prepare-standalone.sh && electron-builder --mac dir && bash scripts/fix-standalone-modules.sh",
+    "desktop:open": "open \"dist-desktop/mac-arm64/wholechain AI.app\" 2>/dev/null || open \"dist-desktop/mac/wholechain AI.app\"",
+    "desktop:install": "bash scripts/install-to-applications.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
+    "@dagrejs/dagre": "^3.0.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
+    "@xyflow/react": "^12.11.2",
     "lucide-react": "^0.469.0",
     "next": "^15.1.0",
     "react": "^19.0.0",
@@ -23,14 +32,61 @@
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
+    "@types/dagre": "^0.7.54",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",
     "@types/uuid": "^10.0.0",
+    "concurrently": "^10.0.5",
+    "electron": "^44.0.0",
+    "electron-builder": "^26.15.3",
     "eslint": "^9.17.0",
     "eslint-config-next": "^15.1.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "wait-on": "^9.1.0"
+  },
+  "build": {
+    "appId": "com.wholechain.ai.desktop",
+    "productName": "wholechain AI",
+    "copyright": "Copyright © Wholechain",
+    "directories": {
+      "output": "dist-desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": ".next/standalone",
+        "to": "standalone",
+        "filter": [
+          "**/*",
+          "**/.*"
+        ]
+      },
+      {
+        "from": "build/icon.icns",
+        "to": "build/icon.icns"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "build/icon.png"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.business",
+      "icon": "icon.icns",
+      "target": [
+        "dir"
+      ],
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "asar": true
   }
 }

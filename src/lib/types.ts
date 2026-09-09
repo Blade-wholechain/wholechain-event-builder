@@ -23,6 +23,8 @@ export interface AppConfig extends WholechainConfig {
    * Use "recent" or "minimal" to avoid resending the entire conversation.
    */
   contextMode: ContextMode;
+  /** Global Fishing Watch API access token, used by the vessel home-port lookup. */
+  gfwApiToken: string;
 }
 
 export interface ChatAttachment {
@@ -123,12 +125,56 @@ export interface LocationSummary {
   };
 }
 
+/** Single inventory snapshot for a lot at a location (from GET /Integration/Inventory). */
+export interface InventoryRecord {
+  locationId: string;
+  locationName: string;
+  quantityAvailable: number;
+  eventDate: string;
+}
+
+export interface InventoryLot {
+  lotSerial: string;
+  inventory: InventoryRecord[];
+}
+
+export interface InventoryProduct {
+  productId: string;
+  productName: string;
+  lots: InventoryLot[];
+}
+
+export interface InventoryResponse {
+  products: InventoryProduct[];
+}
+
+export interface InventoryQuery {
+  productIds?: string[];
+  locationIds?: string[];
+}
+
 export interface IntegrationSubmitResult {
   ok: boolean;
   status: number;
   statusText: string;
   bodyText: string;
   json: unknown | null;
+}
+
+/** Captured Wholechain Integration API call for debug display in the UI. */
+export interface IntegrationCallDebug {
+  id: string;
+  label: string;
+  method: "POST" | "DELETE" | "GET";
+  path: string;
+  url: string;
+  requestBody: unknown;
+  status: number;
+  statusText: string;
+  ok: boolean;
+  response: unknown;
+  rawResponse: string;
+  nodeIds: string[];
 }
 
 export const WHOLECHAIN_INTEGRATION_BASE: Record<WholechainEnvironment, string> = {
@@ -153,6 +199,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   tokenSaverMode: true,
   darkMode: false,
   contextMode: "recent",
+  gfwApiToken: "",
 };
 
 /** Ensures saved/localStorage settings always include new fields with defaults. */
@@ -167,6 +214,7 @@ export function normalizeAppConfig(partial?: Partial<AppConfig>): AppConfig {
     tokenSaverMode: partial?.tokenSaverMode ?? DEFAULT_APP_CONFIG.tokenSaverMode,
     darkMode: partial?.darkMode ?? DEFAULT_APP_CONFIG.darkMode,
     contextMode: partial?.contextMode ?? DEFAULT_APP_CONFIG.contextMode,
+    gfwApiToken: partial?.gfwApiToken ?? DEFAULT_APP_CONFIG.gfwApiToken,
   };
 }
 
@@ -284,3 +332,62 @@ export interface WorkflowContext {
 export const WORKFLOWS_STORAGE_KEY = "wholechain-workflows";
 export const WORKFLOW_RUNS_STORAGE_KEY = "wholechain-workflow-runs";
 export const MAX_WORKFLOW_RUNS = 10;
+
+export type DocumentFlowStatus = "draft" | "partially_submitted" | "submitted";
+
+export interface DocumentFlowNode {
+  id: string;
+  kind: "event" | "product" | "location";
+  eventType?: WholechainEventType;
+  title: string;
+  order?: number;
+  position: { x: number; y: number };
+  fields: ConfirmationFieldProposal[];
+  confirmed: boolean;
+  submitted: boolean;
+  wholechainEventId?: string;
+  submitError?: string;
+}
+
+export interface DocumentFlowEdge {
+  id: string;
+  source: string;
+  target: string;
+  label?: string;
+}
+
+export interface DocumentFlow {
+  id: string;
+  name: string;
+  documentNames: string[];
+  nodes: DocumentFlowNode[];
+  edges: DocumentFlowEdge[];
+  status: DocumentFlowStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const DOCUMENT_FLOWS_STORAGE_KEY = "wholechain-document-flows";
+export const MAX_DOCUMENT_FLOWS = 20;
+
+/** A port visited by a vessel, ranked by how often/long it was visited. */
+export interface GfwPortSummary {
+  name: string;
+  id?: string;
+  flag?: string;
+  visitCount: number;
+  totalDurationHrs: number;
+}
+
+/** Result of inferring a vessel's home port from its Global Fishing Watch port-visit history. */
+export interface GfwVesselHomePortResult {
+  imo: string;
+  shipname?: string;
+  flag?: string;
+  callsign?: string;
+  vesselIds?: string[];
+  inferredHomePort?: GfwPortSummary | null;
+  portVisitCount?: number;
+  topPorts?: GfwPortSummary[];
+  error?: string;
+}
